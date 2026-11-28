@@ -15,7 +15,6 @@ import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.Renderable;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
@@ -423,8 +422,7 @@ public final class SnowZoneEditorScreen extends Screen
 			extractor.text(font, hoverText,
 				width - 4 - font.width(hoverText), height - 12, 0xFFFFFFFF);
 		
-		for(Renderable widget : renderables)
-			widget.extractRenderState(extractor, mouseX, mouseY, partialTicks);
+				super.extractRenderState(extractor, mouseX, mouseY, partialTicks);
 	}
 	
 	@Override
