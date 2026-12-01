@@ -407,6 +407,9 @@ public final class SnowZoneEditorScreen extends Screen
 			extractor.blit(RenderPipelines.GUI_TEXTURED, MAP_TEXTURE, mapX,
 				mapY, 0, 0, mapSize, mapSize, mapSize, mapSize);
 		
+		// Új réteg: különben a Minecraft a textúrát a kijelölések fölé rajzolhatja.
+		extractor.guiRenderState.up();
+		
 		Matrix3x2fStack pose = extractor.pose();
 		pose.pushMatrix();
 		pose.translate(mapX, mapY);
@@ -418,6 +421,7 @@ public final class SnowZoneEditorScreen extends Screen
 					extractor.fill(i * 16, j * 16, i * 16 + 16, j * 16 + 16,
 						COLOR_SNOW);
 		pose.popMatrix();
+		extractor.guiRenderState.up();
 		
 		// Chunk-rács
 		if(16 * scale >= 5)
