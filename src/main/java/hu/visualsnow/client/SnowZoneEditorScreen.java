@@ -322,7 +322,10 @@ public final class SnowZoneEditorScreen extends Screen
 	{
 		if(chunkAt(event.x(), event.y()) != Long.MIN_VALUE)
 		{
-			paintMode = event.button() == 0 ? 1 : event.button() == 1 ? 2 : 0;
+			// A 26.3 SDL-t használ, ott a gombkódok mások, mint régen (bal != 0).
+			int button = event.button();
+			paintMode = button == InputConstants.MOUSE_BUTTON_LEFT ? 1
+				: button == InputConstants.MOUSE_BUTTON_RIGHT ? 2 : 0;
 			paint(event.x(), event.y());
 			return true;
 		}
