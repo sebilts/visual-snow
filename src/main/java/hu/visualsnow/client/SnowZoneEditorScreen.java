@@ -8,8 +8,10 @@ import java.util.Set;
 import org.joml.Matrix3x2fStack;
 
 import com.mojang.blaze3d.platform.InputConstants;
+import com.mojang.blaze3d.platform.NativeImage;
 
 import hu.visualsnow.ChunkKey;
+import hu.visualsnow.VisualSnow;
 import hu.visualsnow.net.SetZonesPayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.client.gui.Font;
@@ -19,8 +21,11 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 
@@ -37,10 +42,21 @@ public final class SnowZoneEditorScreen extends Screen
 	private static final int REFRESH_TICKS = 100;
 	
 	private static final int COLOR_UNLOADED = 0xFF1A1A1A;
-	private static final int COLOR_SNOW = 0x80E6F6FF;
+	private static final int COLOR_SNOW = 0x9066CCFF;
 	private static final int COLOR_GRID = 0x30000000;
 	
+	private static final Identifier MAP_TEXTURE = VisualSnow.id("editor_map");
+	
 	private final Map<Long, int[]> colorCache = new HashMap<>();
+	
+	/** A térkép egyetlen textúrába rajzolva: így képkockánként csak 1 rajzolás. */
+	private NativeImage mapImage;
+	private DynamicTexture mapTexture;
+	private int textureSize;
+	private boolean mapDirty = true;
+	private int lastCenterX = Integer.MIN_VALUE;
+	private int lastCenterZ = Integer.MIN_VALUE;
+	private int lastRadius = -1;
 	private final Map<Long, Integer> cacheAge = new HashMap<>();
 	
 	private String dimension;
@@ -156,6 +172,7 @@ public final class SnowZoneEditorScreen extends Screen
 					
 					colorCache.put(key, computeChunk(level, cx, cz));
 					cacheAge.put(key, ticks);
+					mapDirty = true;
 					budget--;
 				}
 			
@@ -168,6 +185,65 @@ public final class SnowZoneEditorScreen extends Screen
 					colorCache.remove(key);
 				return far;
 			});
+		
+		if(ccx != lastCenterX || ccz != lastCenterZ || radius != lastRadius)
+		{
+			lastCenterX = ccx;
+			lastCenterZ = ccz;
+			lastRadius = radius;
+			mapDirty = true;
+		}
+		
+		if(mapDirty)
+		{
+			updateTexture(ccx, ccz);
+			mapDirty = false;
+		}
+	}
+	
+	private void updateTexture(int ccx, int ccz)
+	{
+		int cells = radius * 2 + 1;
+		int size = cells * 16;
+		
+		if(mapTexture == null || textureSize != size)
+		{
+			releaseTexture();
+			mapImage = new NativeImage(size, size, true);
+			mapTexture = new DynamicTexture(() -> "visualsnow editor map", mapImage);
+			minecraft.getTextureManager().register(MAP_TEXTURE, mapTexture);
+			textureSize = size;
+		}
+		
+		for(int j = 0; j < cells; j++)
+			for(int i = 0; i < cells; i++)
+			{
+				int[] colors = colorCache
+					.get(ChunkKey.pack(ccx - radius + i, ccz - radius + j));
+				for(int z = 0; z < 16; z++)
+					for(int x = 0; x < 16; x++)
+						mapImage.setPixel(i * 16 + x, j * 16 + z,
+							colors == null ? COLOR_UNLOADED : colors[z * 16 + x]);
+			}
+		
+		mapTexture.upload();
+	}
+	
+	private void releaseTexture()
+	{
+		if(mapTexture != null)
+		{
+			minecraft.getTextureManager().release(MAP_TEXTURE);
+			mapTexture = null;
+			mapImage = null;
+		}
+	}
+	
+	@Override
+	public void removed()
+	{
+		releaseTexture();
+		super.removed();
 	}
 	
 	private static int[] computeChunk(ClientLevel level, int cx, int cz)
@@ -311,6 +387,9 @@ public final class SnowZoneEditorScreen extends Screen
 		if(minecraft.player == null)
 			return;
 		
+		// Háttér + gombok először, hogy a háttér ne kerüljön a térkép fölé.
+		super.extractRenderState(extractor, mouseX, mouseY, partialTicks);
+		
 		paint(mouseX, mouseY);
 		
 		Font font = minecraft.font;
@@ -323,41 +402,21 @@ public final class SnowZoneEditorScreen extends Screen
 		extractor.fill(mapX - 1, mapY - 1, mapX + mapSize + 1,
 			mapY + mapSize + 1, 0xFF505860);
 		
-		// Térkép + hózónák, blokk-egységekben, felskálázva
+		// Térkép (egy textúra), felette a hózónák
+		if(mapTexture != null)
+			extractor.blit(RenderPipelines.GUI_TEXTURED, MAP_TEXTURE, mapX,
+				mapY, 0, 0, mapSize, mapSize, mapSize, mapSize);
+		
 		Matrix3x2fStack pose = extractor.pose();
 		pose.pushMatrix();
 		pose.translate(mapX, mapY);
 		pose.scale(scale, scale);
-		
 		for(int j = 0; j < cells; j++)
 			for(int i = 0; i < cells; i++)
-			{
-				long key = ChunkKey.pack(ccx - radius + i, ccz - radius + j);
-				int bx = i * 16;
-				int bz = j * 16;
-				int[] colors = colorCache.get(key);
-				
-				if(colors == null)
-					extractor.fill(bx, bz, bx + 16, bz + 16, COLOR_UNLOADED);
-				else
-					for(int z = 0; z < 16; z++)
-					{
-						// Egyforma színű szomszédos blokkokat egy téglalapba vonunk össze.
-						int start = 0;
-						for(int x = 1; x <= 16; x++)
-							if(x == 16 || colors[z * 16 + x] != colors[z * 16
-								+ start])
-							{
-								extractor.fill(bx + start, bz + z, bx + x,
-									bz + z + 1, colors[z * 16 + start]);
-								start = x;
-							}
-					}
-				
-				if(edit.contains(key))
-					extractor.fill(bx, bz, bx + 16, bz + 16, COLOR_SNOW);
-			}
-		
+				if(edit.contains(
+					ChunkKey.pack(ccx - radius + i, ccz - radius + j)))
+					extractor.fill(i * 16, j * 16, i * 16 + 16, j * 16 + 16,
+						COLOR_SNOW);
 		pose.popMatrix();
 		
 		// Chunk-rács
@@ -422,7 +481,6 @@ public final class SnowZoneEditorScreen extends Screen
 			extractor.text(font, hoverText,
 				width - 4 - font.width(hoverText), height - 12, 0xFFFFFFFF);
 		
-				super.extractRenderState(extractor, mouseX, mouseY, partialTicks);
 	}
 	
 	@Override
